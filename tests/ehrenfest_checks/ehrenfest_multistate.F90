@@ -1,13 +1,14 @@
 ! Standalone electronic propagation check with prescribed energies and couplings.
-! Compare high-state transfer with the analytic two-level result, then compare
-! all five populations with SH and complex amplitudes with a power-series reference.
+! Compare high-state transfer with the analytic two-level result and compare
+! the EH and SH complex amplitudes with a power-series reference.
 program ehrenfest_multistate
    use mod_const, only: DP, imaginary_unit
    use mod_eh_integ, only: nstate, phase, eh_set_initialwf, eh_set_energy_shift, &
                            eh_select_integrator, eh_integrate_wf, eh_read_wf, eh_write_wf, &
                            eh_read_phase_bin, get_elpop, check_popsum
    use mod_sh_integ, only: sh_nstate => nstate, sh_phase => phase, sh_set_initialwf, sh_set_energy_shift, &
-                           sh_select_integrator, sh_integrate_wf, sh_read_wf, sh_read_phase_bin, sh_get_elpop => get_elpop
+                           sh_select_integrator, sh_integrate_wf, sh_read_wf, sh_write_wf, &
+                           sh_read_phase_bin, sh_get_elpop => get_elpop
    implicit none
    integer, parameter :: ns = 5, steps = 2000, checkpoints = 4
    integer, parameter :: sample_every = steps / checkpoints
@@ -211,7 +212,8 @@ contains
    ! Undo the diagonal phase transformation before comparing complex amplitudes.
    subroutine compare_amplitudes(sample)
       integer, intent(in) :: sample
-      complex(2*DP) :: actual(ns)
+      complex(2*DP) :: actual(ns), sh_actual(ns)
+      real(2*DP) :: coefficient_re, coefficient_im
       real(DP) :: error, limit
       integer :: unit, j
 
@@ -221,13 +223,23 @@ contains
       do j = 1, ns
          read (unit, *) actual(j)
       end do
+      rewind (unit)
+      call sh_write_wf(unit)
+      rewind (unit)
+      do j = 1, ns
+         read (unit, *) coefficient_re, coefficient_im
+         sh_actual(j) = cmplx(coefficient_re, coefficient_im, kind=2 * DP)
+      end do
       close (unit)
-      if (mode == 1) actual = actual * exp(-imaginary_unit * diagonal_phase(:, sample))
+      if (mode == 1) then
+         actual = actual * exp(-imaginary_unit * diagonal_phase(:, sample))
+         sh_actual = sh_actual * exp(-imaginary_unit * diagonal_phase(:, sample))
+      end if
       limit = 1.E-10_DP
       ! Phase-mode stages interpolate the accumulated phases within each step.
       if (mode == 1) limit = 1.E-8_DP
       if (methods(method) == 'euler') limit = 1.E-3_DP
-      error = maxval(abs(actual - reference(:, sample)))
+      error = max(maxval(abs(actual - reference(:, sample))), maxval(abs(sh_actual - reference(:, sample))))
       amplitude_error = max(amplitude_error, error)
       if (error > limit) then
          print*,'Integrator: ', trim(methods(method)), ', phase mode: ', mode, ', checkpoint: ', sample
