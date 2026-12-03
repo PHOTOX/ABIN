@@ -23,7 +23,13 @@ compile_info.o: compile_info.F90 ${C_OBJS} ${F_OBJS} abin.o
 # These objects use the shell I/O routines defined in force_abin.F90.
 eh_backend.o en_restraint.o: force_abin.o
 
-integ.o: constants.o error.o files.o
+# Keep Intel from replacing divisions in the electronic integrators with rounded reciprocals.
+ifneq ($(filter ifx mpiifx,$(notdir $(FC))),)
+INTEG_FFLAGS = -fp-model precise
+endif
+integ.o: integ.F90 constants.o error.o files.o Makefile
+	$(FC) $(FFLAGS) $(DFLAGS) $(INTEG_FFLAGS) -c $<
+
 eh_integ.o sh_integ.o: integ.o
 ehrenfest.o init.o: eh_integ.o
 analysis.o force_abin.o force_terash.o init.o landau_zener.o surfacehop.o: sh_integ.o
