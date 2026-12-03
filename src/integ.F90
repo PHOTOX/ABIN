@@ -266,7 +266,7 @@ contains
       integer :: ist1
 
       do ist1 = 1, nstate
-         write (outunit, *) wf%cel(ist1)%re, wf%cel(ist1)%im
+         write (outunit, *) real(wf%cel(ist1), kind=DP), aimag(wf%cel(ist1))
       end do
    end subroutine write_wf
 
@@ -274,12 +274,15 @@ contains
       class(electronic_wavefunction), intent(inout) :: wf
       integer, intent(in) :: inunit, nstate
       integer :: ist1, status
+      real(DP) :: coefficient_re, coefficient_im
 
       if (.not. allocated(wf%cel)) allocate (wf%cel(nstate))
       if (.not. allocated(wf%gama)) allocate (wf%gama(nstate, nstate), source=0.0_DP)
       do ist1 = 1, nstate
-         read (inunit, *, iostat=status) wf%cel(ist1)%re, wf%cel(ist1)%im
+         ! Older ifx versions reject complex array element parts in a READ list.
+         read (inunit, *, iostat=status) coefficient_re, coefficient_im
          if (status /= 0) call fatal_error(__FILE__, __LINE__, 'Could not read Ehrenfest wavefunction coefficients')
+         wf%cel(ist1) = cmplx(coefficient_re, coefficient_im, kind=DP)
       end do
    end subroutine read_wf
 
