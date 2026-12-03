@@ -24,6 +24,7 @@ module mod_sh_integ
 
    integer :: nstate = 1, phase = 0
    real(DP) :: popsumthr = 0.001_DP
+   !inharitace from mod_integ
    type(electronic_wavefunction) :: wf
 
 contains
@@ -164,25 +165,16 @@ contains
    ! Surface hopping restart files store the real and imaginary parts in two columns.
    subroutine sh_write_wf(outunit)
       integer, intent(in) :: outunit
-      integer :: ist1
 
-      do ist1 = 1, nstate
-         write (outunit, *) real(wf%cel(ist1), kind=2 * DP), aimag(wf%cel(ist1))
-      end do
+      call wf%write_wf(outunit, nstate)
+
    end subroutine sh_write_wf
 
    subroutine sh_read_wf(inunit)
       integer, intent(in) :: inunit
-      real(2*DP) :: coefficient_re, coefficient_im
-      integer :: ist1
 
-      if (.not. allocated(wf%cel)) allocate (wf%cel(nstate))
-      if (.not. allocated(wf%gama)) allocate (wf%gama(nstate, nstate), source=0.0_DP)
+      call wf%read_wf(inunit, nstate)
 
-      do ist1 = 1, nstate
-         read (inunit, *) coefficient_re, coefficient_im
-         wf%cel(ist1) = cmplx(coefficient_re, coefficient_im, kind=2 * DP)
-      end do
    end subroutine sh_read_wf
 
    ! This prints detailed debug info about WF during integration

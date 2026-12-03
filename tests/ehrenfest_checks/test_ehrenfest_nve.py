@@ -127,13 +127,17 @@ nstate={nstate}, istate_init={2 if crossing else 1}, substep=100,
                 assert max(row[2] for row in populations) > 0.15, populations[-1]
                 assert populations[-1][2] > 0.05, populations[-1]
                 assert max(row[3] for row in energies) - min(row[3] for row in energies) < 1e-7
-                # Comparing the complex coefficients also checks the phase from the energy shift.
+                # Each state has real and imaginary columns. Comparing both checks the phase.
                 lines = [line.strip() for line in restart]
                 first_coefficient = lines.index('Electronic state for Ehrenfest') + 2
-                outputs['checkpoint wavefunction'] = [
-                    [float(value) for value in line.strip('()').upper().replace('D', 'E').replace('Q', 'E').split(',')]
+                coefficients = [
+                    [float(value) for value in line.upper().replace('D', 'E').split()]
                     for line in lines[first_coefficient:first_coefficient + nstate]
                 ]
+                assert len(coefficients) == nstate and all(
+                    len(row) == 2 and all(math.isfinite(value) for value in row) for row in coefficients
+                ), coefficients
+                outputs['checkpoint wavefunction'] = coefficients
         return outputs
 
 

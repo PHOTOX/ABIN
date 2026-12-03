@@ -19,6 +19,7 @@ module mod_eh_integ
 
    integer :: nstate = 1, phase = 0
    real(DP) :: popsumthr = 0.001_DP
+   !inharitace from mod_integ
    type(electronic_wavefunction) :: wf
 
 contains
@@ -80,23 +81,16 @@ contains
 
    subroutine eh_write_wf(outunit)
       integer, intent(in) :: outunit
-      integer :: ist1
 
-      do ist1 = 1, nstate
-         write (outunit, *) wf%cel(ist1)
-      end do
+      call wf%write_wf(outunit, nstate)
+
    end subroutine eh_write_wf
 
    subroutine eh_read_wf(inunit)
       integer, intent(in) :: inunit
-      integer :: ist1, status
 
-      if (.not. allocated(wf%cel)) allocate (wf%cel(nstate))
-      if (.not. allocated(wf%gama)) allocate (wf%gama(nstate, nstate), source=0.0_DP)
-      do ist1 = 1, nstate
-         read (inunit, *, iostat=status) wf%cel(ist1)
-         if (status /= 0) call fatal_error(__FILE__, __LINE__, 'Could not read Ehrenfest wavefunction coefficients')
-      end do
+      call wf%read_wf(inunit, nstate)
+
    end subroutine eh_read_wf
 
    subroutine eh_write_propagator(unit)

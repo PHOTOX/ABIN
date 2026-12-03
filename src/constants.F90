@@ -36,6 +36,6 @@ module mod_const
    ! Boltzmann constant in a.u., assumed to be 1.0d0 in the program
    real(DP), parameter :: KBinAU = 0.9999999748284666D0
    ! One global imaginary unit for simplier work with complex numbers
-   complex(2*DP), parameter :: imaginary_unit = (0.0_DP, 1.0_DP)
+   complex(DP), parameter :: imaginary_unit = (0.0_DP, 1.0_DP)
    save
 end module mod_const

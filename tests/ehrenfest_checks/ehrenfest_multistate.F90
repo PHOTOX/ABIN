@@ -102,22 +102,15 @@ contains
       integer, intent(in) :: state
       integer :: unit, j
       real(DP) :: amplitude
-      ! EH reads complex values. SH reads separate real and imaginary columns.
-      open (newunit=unit, status='scratch', form='formatted')
-      do j = 1, ns
-         amplitude = 0.0_DP
-         if (j == state) amplitude = 1.0_DP
-         write (unit, *) cmplx(amplitude, 0.0_DP, kind=2 * DP)
-      end do
-      rewind (unit)
-      call eh_read_wf(unit)
-      close (unit)
+      ! Both readers accept the same real and imaginary columns.
       open (newunit=unit, status='scratch', form='formatted')
       do j = 1, ns
          amplitude = 0.0_DP
          if (j == state) amplitude = 1.0_DP
          write (unit, *) amplitude, 0.0_DP
       end do
+      rewind (unit)
+      call eh_read_wf(unit)
       rewind (unit)
       call sh_read_wf(unit)
       close (unit)
@@ -212,8 +205,8 @@ contains
    ! Undo the diagonal phase transformation before comparing complex amplitudes.
    subroutine compare_amplitudes(sample)
       integer, intent(in) :: sample
-      complex(2*DP) :: actual(ns), sh_actual(ns)
-      real(2*DP) :: coefficient_re, coefficient_im
+      complex(DP) :: actual(ns), sh_actual(ns)
+      real(DP) :: coefficient_re, coefficient_im
       real(DP) :: error, limit
       integer :: unit, j
 
@@ -221,14 +214,15 @@ contains
       call eh_write_wf(unit)
       rewind (unit)
       do j = 1, ns
-         read (unit, *) actual(j)
+         read (unit, *) coefficient_re, coefficient_im
+         actual(j) = cmplx(coefficient_re, coefficient_im, kind=DP)
       end do
       rewind (unit)
       call sh_write_wf(unit)
       rewind (unit)
       do j = 1, ns
          read (unit, *) coefficient_re, coefficient_im
-         sh_actual(j) = cmplx(coefficient_re, coefficient_im, kind=2 * DP)
+         sh_actual(j) = cmplx(coefficient_re, coefficient_im, kind=DP)
       end do
       close (unit)
       if (mode == 1) then

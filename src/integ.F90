@@ -8,7 +8,7 @@ module mod_integ
 
    ! this is made so the Eh and SH modules can inherit from this module
    type :: electronic_wavefunction
-      complex(2*DP), allocatable :: cel(:)
+      complex(DP), allocatable :: cel(:)
       ! Pairwise dynamical phase differences used in phase mode 1.
       real(DP), allocatable :: gama(:, :)
       real(DP) :: eshift = 0.0_DP
@@ -22,6 +22,8 @@ module mod_integ
       procedure :: check_popsum
       procedure :: write_phase_bin
       procedure :: read_phase_bin
+      procedure :: write_wf
+      procedure :: read_wf
    end type electronic_wavefunction
 
    abstract interface
@@ -67,7 +69,7 @@ contains
    real(DP) function get_coherence(wf, phase, i, j) result(coherence)
       class(electronic_wavefunction), intent(in) :: wf
       integer, intent(in) :: phase, i, j
-      complex(2*DP) :: density_element
+      complex(DP) :: density_element
 
       density_element = conjg(wf%cel(i)) * wf%cel(j)
       if (phase == 1) density_element = density_element * exp(imaginary_unit * wf%gama(i, j))
@@ -77,8 +79,8 @@ contains
    ! Evaluate the electronic wavefunction increment at an integrator stage.
    subroutine integstep(phase, k, en, y, dotprod, gam, dtp)
       integer, intent(in) :: phase
-      complex(2*DP), intent(out) :: k(:)
-      complex(2*DP), intent(in) :: y(:)
+      complex(DP), intent(out) :: k(:)
+      complex(DP), intent(in) :: y(:)
       real(DP), intent(in) :: en(:), dotprod(:, :), gam(:, :), dtp
       integer :: ist1, ist2, nstate
 
@@ -132,7 +134,7 @@ contains
       integer, intent(in) :: phase
       real(DP), intent(in) :: en_array_int(:), en_array_newint(:)
       real(DP), intent(in) :: dotproduct_int(:, :), dotproduct_newint(:, :), dtp
-      complex(2*DP) :: k1(size(wf%cel))
+      complex(DP) :: k1(size(wf%cel))
 
       call integstep(phase, k1, en_array_int + wf%eshift, wf%cel, dotproduct_int, wf%gama, dtp)
       wf%cel = wf%cel + k1
@@ -146,7 +148,7 @@ contains
       real(DP), intent(in) :: dotproduct_int(:, :), dotproduct_newint(:, :), dtp
       real(DP), dimension(size(wf%cel), size(wf%cel)) :: dotprod2, gam0, gam1, gam2
       real(DP), dimension(size(wf%cel)) :: en0, en1, en2
-      complex(2*DP), dimension(size(wf%cel)) :: k1, k2, k3, k4
+      complex(DP), dimension(size(wf%cel)) :: k1, k2, k3, k4
 
       en0 = en_array_int + wf%eshift
       en1 = en_array_newint + wf%eshift
@@ -172,7 +174,7 @@ contains
       real(DP), dimension(size(wf%cel), size(wf%cel)) :: dotprod2, dotprod4, dotprod34
       real(DP), dimension(size(wf%cel), size(wf%cel)) :: gam0, gam1, gam2, gam4, gam34
       real(DP), dimension(size(wf%cel)) :: en0, en1, en2, en4, en34
-      complex(2*DP), dimension(size(wf%cel)) :: k1, k2, k3, k4, k5, k6
+      complex(DP), dimension(size(wf%cel)) :: k1, k2, k3, k4, k5, k6
 
       en0 = en_array_int + wf%eshift
       en1 = en_array_newint + wf%eshift
@@ -225,7 +227,8 @@ contains
       integer, intent(in) :: nstate, initial_state
 
       allocate (wf%gama(nstate, nstate), source=0.0_DP)
-      allocate (wf%cel(nstate), source=cmplx(0.0_DP, kind=2 * DP))
+      allocate (wf%cel(nstate))
+      wf%cel = (0.0_DP, 0.0_DP)
       wf%cel(initial_state) = (1.0_DP, 0.0_DP)
    end subroutine set_initialwf
 
@@ -256,5 +259,28 @@ contains
          call fatal_error(source_file, source_line, error_message)
       end if
    end function check_popsum
+
+   subroutine write_wf(wf, outunit, nstate)
+      class(electronic_wavefunction), intent(in) :: wf
+      integer, intent(in) :: outunit, nstate
+      integer :: ist1
+
+      do ist1 = 1, nstate
+         write (outunit, *) wf%cel(ist1)%re, wf%cel(ist1)%im
+      end do
+   end subroutine write_wf
+
+   subroutine read_wf(wf, inunit, nstate)
+      class(electronic_wavefunction), intent(inout) :: wf
+      integer, intent(in) :: inunit, nstate
+      integer :: ist1, status
+
+      if (.not. allocated(wf%cel)) allocate (wf%cel(nstate))
+      if (.not. allocated(wf%gama)) allocate (wf%gama(nstate, nstate), source=0.0_DP)
+      do ist1 = 1, nstate
+         read (inunit, *, iostat=status) wf%cel(ist1)%re, wf%cel(ist1)%im
+         if (status /= 0) call fatal_error(__FILE__, __LINE__, 'Could not read Ehrenfest wavefunction coefficients')
+      end do
+   end subroutine read_wf
 
 end module mod_integ

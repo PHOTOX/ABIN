@@ -90,7 +90,7 @@ contains
       character(len=7), parameter :: methods(3) = [character(len=7) :: 'butcher', 'rk4', 'euler']
       real(DP) :: en(2), coupling(2, 2), tolerance, elapsed, step, frequency, half_gap
       real(DP) :: expected_coherence
-      complex(2*DP) :: expected_c(2), actual_c(2), stored_c(2), global_phase
+      complex(DP) :: expected_c(2), actual_c(2), stored_c(2), global_phase
       integer :: method, k, wf_unit
 
       en = [0.1_DP, 0.3_DP]
@@ -132,14 +132,14 @@ contains
             end if
             if (abs(get_coherence(1, 2) - expected_coherence) > tolerance) error stop 'Coherence error'
 
-            ! Preserve the extended precision through the complex coefficient file format.
+            ! Both columns must round-trip at the integrator's working precision.
             open (newunit=wf_unit, status='scratch', action='readwrite')
             call eh_write_wf(wf_unit)
             rewind (wf_unit)
             call eh_read_wf(wf_unit)
             close (wf_unit)
             call read_coefficients(actual_c)
-            if (maxval(abs(actual_c - stored_c)) > 1.E-30_DP) error stop 'Wavefunction I/O error'
+            if (any(actual_c /= stored_c)) error stop 'Wavefunction I/O error'
          end do
       end do
       phase = 0
@@ -151,7 +151,7 @@ contains
       real(DP), parameter :: en(2) = [0.1_DP, 0.3_DP], step = 0.05_DP
       integer, parameter :: checkpoint = 100
       real(DP) :: coupling(2, 2), phase_rows(2, 2), expected_phase, coherence, final_coherence
-      complex(2*DP) :: uninterrupted(2), resumed(2)
+      complex(DP) :: uninterrupted(2), resumed(2)
       integer :: phase_unit, wf_unit, k
 
       phase = 1
@@ -212,15 +212,17 @@ contains
       close (unit)
    end subroutine clear_phases
 
-   ! Read the current extended-precision amplitudes through the public wavefunction writer.
+   ! Read the real and imaginary columns produced by the public wavefunction writer.
    subroutine read_coefficients(coefficients)
-      complex(2*DP), intent(out) :: coefficients(:)
+      complex(DP), intent(out) :: coefficients(:)
+      real(DP) :: coefficient_re, coefficient_im
       integer :: wf_unit, state
       open (newunit=wf_unit, status='scratch', action='readwrite')
       call eh_write_wf(wf_unit)
       rewind (wf_unit)
       do state = 1, size(coefficients)
-         read (wf_unit, *) coefficients(state)
+         read (wf_unit, *) coefficient_re, coefficient_im
+         coefficients(state) = cmplx(coefficient_re, coefficient_im, kind=DP)
       end do
       close (wf_unit)
    end subroutine read_coefficients
@@ -238,8 +240,8 @@ contains
          end if
       end if
       open (newunit=u, status='scratch', action='readwrite')
-      write (u, *) cmplx(c1, 0.0_DP, kind=2 * DP)
-      write (u, *) cmplx(re2, im2, kind=2 * DP)
+      write (u, *) c1, 0.0_DP
+      write (u, *) re2, im2
       rewind (u)
       call eh_read_wf(u)
       close (u)
