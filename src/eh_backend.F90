@@ -10,10 +10,10 @@ module mod_eh_backend
    public :: eh_evaluate_backend
 contains
 
-   ! This is used to obtain energies, gradients and NACs from the chosen pot
-   ! basicaly evaluate if it is _nai_ or we need quantum chemistry software
+   ! Evaluate the selected built-in model or shell backend.
    subroutine eh_evaluate_backend(x, y, z, energies, fx, fy, fz, nacx, nacy, nacz, pot, nac_accu1, nac_accu2)
       use mod_potentials_nai, only: evaluate_nai
+      use mod_potentials_tully, only: evaluate_tully
       real(DP), intent(in) :: x(:, :), y(:, :), z(:, :)
       real(DP), intent(out) :: energies(:)
       real(DP), intent(out) :: fx(:, :, :), fy(:, :, :), fz(:, :, :)
@@ -24,6 +24,8 @@ contains
       select case (pot)
       case ('_nai_')
          call evaluate_nai(x, y, z, energies, fx, fy, fz, nacx, nacy, nacz)
+      case ('_tully_')
+         call evaluate_tully(x(1, 1), energies, fx, fy, fz, nacx, nacy, nacz)
       case default
          ! Add direct program interfaces here; shell backends use the contract below.
          call eh_shell_backend(x, y, z, energies, fx, fy, fz, nacx, nacy, nacz, pot, nac_accu1, nac_accu2)

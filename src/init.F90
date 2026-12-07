@@ -41,6 +41,7 @@ contains
       use mod_estimators
       use mod_potentials
       use mod_potentials_nai, only: nai_init
+      use mod_potentials_tully, only: tully_init
       use mod_sh_integ, only: phase, nstate
       use mod_sh, only: read_sh_input, print_sh_input
       use mod_lz, only: read_lz_input, print_lz_input, lz_init
@@ -568,6 +569,13 @@ contains
             call nai_init(natom, nwalk, ipimd, nstate_eh)
          else
             call nai_init(natom, nwalk, ipimd, nstate)
+         end if
+      end if
+      if (pot == '_tully_' .or. pot_ref == '_tully_') then
+         if (ipimd == 6) then
+            call tully_init(natom, nwalk, ipimd, nstate_eh)
+         else
+            call tully_init(natom, nwalk, ipimd, nstate)
          end if
       end if
 

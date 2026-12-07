@@ -29,6 +29,8 @@ Order of namelists in the input file is irrelevant.
 \textit{pot} & - & Specifies where do we get forces and energies. Supported options are: \\
  &  & \textbf{PROGRAM} --- \abin will look for BASH interface in file \textit{PROGRAM/r.program}
   i.e. \textit{ORCA/r.orca}. Alternatively, you can select from some analytic potentials, such as \textit{pot='\_nai\_'}\\
+ &  & \textit{pot='\_tully\_'} selects Tully's two-state simple avoided crossing for \textit{sh} and \textit{ehrenfest}.
+      Use one particle, one walker, and two electronic states. The model uses the signed Cartesian \(x\) coordinate in bohr. \\
 % &  & \textbf{mmwater} --- force field for water (see keyword \textit{watpot} ) \\
 % &  & \textbf{harm} --- diatomic harmonic oscillator \\ 
 % &  & \textbf{morse} --- Morse potential for a diatomic molecule\\

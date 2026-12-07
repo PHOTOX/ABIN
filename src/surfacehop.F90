@@ -343,9 +343,8 @@ contains
       integer :: iost, ist1, ist2
       integer :: num_nacme
 
-      ! In TeraChem SH interface, we already got NACME
-      if (pot == '_tera_') return
-      if (pot == '_nai_') return ! for NaI model, the couplings are calcualted together with forces
+      ! These backends calculate the couplings together with forces.
+      if (pot == '_tera_' .or. pot == '_nai_' .or. pot == '_tully_') return
 
       ! Check whether we need to compute any NACME
       num_nacme = 0
@@ -715,8 +714,8 @@ contains
 
       ! First, calculate NACME
       if (inac == 0) then ! Analytic ab initio couplings
-         ! For TeraChem MPI / FMS interface, NAC are already computed!
-         if (pot /= '_tera_' .and. pot /= '_nai_') then
+         ! Preserve the couplings already computed with the forces.
+         if (pot /= '_tera_' .and. pot /= '_nai_' .and. pot /= '_tully_') then
             nacx = 0.0D0
             nacy = 0.0D0
             nacz = 0.0D0
