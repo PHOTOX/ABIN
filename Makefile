@@ -125,10 +125,6 @@ ehrenfest-unit-test: ${BIN}
 e2etest: ${BIN}
 	/bin/bash tests/test.sh "${BIN}" "$(TEST)" "${MPI}" "${FFTW}" "${PLUMED}" "${CP2K}" "${TCPB}" test
 
-.PHONY: tully-unit-test
-tully-unit-test:
-	$(MAKE) e2etest TEST=TULLY
-
 # Runs both end-to-end and unit tests
 test: unittest e2etest
 

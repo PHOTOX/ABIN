@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare five ABIN steps with the analytic short-time Tully I solution."""
+"""Compare ABIN trajectories with the continuous Tully I equations."""
 
 import math
 from pathlib import Path
@@ -10,37 +10,56 @@ import tempfile
 
 A, B, C = 0.01, 1.6, 0.005
 MASS, VELOCITY = 2000.0, 0.0075
-DT, STEPS = 0.5, 5
-POPULATION_TOL = 2e-7  # Truncation of the analytic series and integration error.
+DT, STEPS = 0.125, 50
+REFERENCE_DT = 0.025  # Maximum RK4 step for the independent reference.
+POPULATION_TOL = 2e-7  # ABIN integration error.
 SH_PRINT_TOL = 5e-6  # Half a unit in the last decimal printed in SH pop.dat.
 
 
-def short_time_solution(time, mode):
-    """Return x through order t^3 and the upper-state population through t^4."""
-    # At x=0 the force vanishes. The slope along the SH trajectory is the
-    # curvature of the half-gap. The Ehrenfest coherence cancels the (A*B)^2/C term.
-    force_slope = -2 * C
-    if mode == 'sh':
-        force_slope += (A * B)**2 / C
-    jerk = VELOCITY * force_slope / MASS
-    position = VELOCITY * time + jerk * time**3 / 6
+def diabatic_elements(x):
+    """Return the diagonal and off-diagonal elements of the Tully I Hamiltonian."""
+    diagonal = math.copysign(-A * math.expm1(-B * abs(x)), x)
+    coupling = C * math.exp(-x**2)
+    return diagonal, coupling
 
-    # On the outgoing x>=0 branch let q=V_11/V_12. The Taylor coefficients
-    # of q give d_12 and its derivatives using d_12 = (d/dx) atan(q) / 2.
-    q1 = A * B / C
-    q2 = -B * q1 / 2
-    q3 = q1 * (1 + B**2 / 6)
-    sigma0 = VELOCITY * q1 / 2
-    sigma1 = VELOCITY**2 * q2
-    sigma2 = VELOCITY**3 * (3 * q3 - q1**3) + jerk * q1 / 2
 
-    # Expand the electronic equation from c=(1,0) in the gauge E_1=0.
-    # With sigma=v*d_12 and gap E_2-E_1, |c_2|^2 through t^4 depends on
-    # the initial gap 2*C, sigma0, and the first two time derivatives of sigma.
-    quartic = (sigma1**2 / 4 + sigma0 * sigma2 / 3 - sigma0**4 / 3
-               - (2 * C * sigma0)**2 / 12)
-    population = sigma0**2 * time**2 + sigma0 * sigma1 * time**3 + quartic * time**4
-    return position, population
+def reference_trajectory(mode):
+    """Integrate the nuclear and diabatic Bloch equations with RK4."""
+    def derivative(state):
+        x, v, sx, sy, sz = state
+        diagonal, coupling = diabatic_elements(x)
+        d_diagonal = A * B * math.exp(-B * abs(x))
+        d_coupling = -2 * x * coupling
+        if mode == 'ehrenfest':
+            # The force is -<dH/dx> in the propagated electronic state.
+            force = -d_coupling * sx - d_diagonal * sz
+        else:
+            # With hops disabled, the particle follows the lower eigenvalue.
+            force = (diagonal * d_diagonal + coupling * d_coupling) / math.hypot(diagonal, coupling)
+
+        # H = coupling * sigma_x + diagonal * sigma_z. The Bloch vector
+        # obeys ds/dt = 2 * (coupling, 0, diagonal) cross s.
+        return (v, force / MASS, -2 * diagonal * sy,
+                2 * (diagonal * sx - coupling * sz), 2 * coupling * sy)
+
+    # At x=0 the lower eigenstate of H = C * sigma_x has s=(-1, 0, 0).
+    state = (0.0, VELOCITY, -1.0, 0.0, 0.0)
+    substeps = math.ceil(DT / REFERENCE_DT)
+    h = DT / substeps
+    for _ in range(STEPS):
+        for _ in range(substeps):
+            k1 = derivative(state)
+            k2 = derivative(tuple(y + h * k / 2 for y, k in zip(state, k1)))
+            k3 = derivative(tuple(y + h * k / 2 for y, k in zip(state, k2)))
+            k4 = derivative(tuple(y + h * k for y, k in zip(state, k3)))
+            state = tuple(y + h * (a + 2 * b + 2 * c + d) / 6
+                          for y, a, b, c, d in zip(state, k1, k2, k3, k4))
+
+        x, _, sx, _, sz = state
+        diagonal, coupling = diabatic_elements(x)
+        # The upper-state projector is (I + H / half_gap) / 2.
+        upper_population = (1 + (coupling * sx + diagonal * sz) / math.hypot(diagonal, coupling)) / 2
+        yield x, upper_population
 
 
 def check_close(actual, expected, tolerance, label):
@@ -85,8 +104,9 @@ def run_case(abin, mode):
         energies = table(work / 'PES.dat')
         assert len(populations) == len(energies) == STEPS, mode
         print_tolerance = SH_PRINT_TOL if mode == 'sh' else 0
-        for step, (_, _, lower_pop, upper_pop, norm) in enumerate(populations, start=1):
-            _, expected_pop = short_time_solution(step * DT, mode)
+        reference = list(reference_trajectory(mode))
+        for step, (row, (_, expected_pop)) in enumerate(zip(populations, reference), start=1):
+            _, _, lower_pop, upper_pop, norm = row
             for value, expected in zip((lower_pop, upper_pop), (1 - expected_pop, expected_pop)):
                 check_close(value, expected, POPULATION_TOL + print_tolerance,
                             f'{mode} population at step {step}')
@@ -96,9 +116,9 @@ def run_case(abin, mode):
         final_step, final_time = restart[0].split()
         assert int(final_step) == STEPS and float(final_time) == STEPS * DT, mode
         x = float(restart[2].split()[0])
-        expected_x, expected_pop = short_time_solution(STEPS * DT, mode)
+        expected_x, expected_pop = reference[-1]
         check_close(x, expected_x, 5e-8, f'{mode} final position')
-        half_gap = math.hypot(-A * math.expm1(-B * x), C * math.exp(-x*x))
+        half_gap = math.hypot(*diabatic_elements(x))
         _, lower_energy, upper_energy = energies[-1]
         for actual, expected in zip((lower_energy, upper_energy), (-half_gap, half_gap)):
             check_close(actual, expected, 1e-12, f'{mode} final adiabatic energy')
@@ -110,18 +130,13 @@ def run_case(abin, mode):
                              for line in restart[start:start+2]]
         for actual, expected in zip(final_populations, (1 - expected_pop, expected_pop)):
             check_close(actual, expected, POPULATION_TOL, f'{mode} final population')
-        return [row[3] for row in populations], final_populations[1]
 
 
 def main():
     abin = Path(sys.argv[1]).resolve()
-    ehrenfest, ehrenfest_final = run_case(abin, 'ehrenfest')
-    sh, sh_final = run_case(abin, 'sh')
-    for step, (eh_pop, sh_pop) in enumerate(zip(ehrenfest, sh), start=1):
-        check_close(eh_pop, sh_pop, SH_PRINT_TOL + POPULATION_TOL,
-                    f'Ehrenfest versus SH population at step {step}')
-    check_close(ehrenfest_final, sh_final, POPULATION_TOL, 'Ehrenfest versus SH final population')
-    print('Ehrenfest and surface hopping agree with the Tully short-time solution.')
+    for mode in ('ehrenfest', 'sh'):
+        run_case(abin, mode)
+    print('Ehrenfest and surface hopping match their respective Tully I reference trajectories.')
 
 
 if __name__ == '__main__':
