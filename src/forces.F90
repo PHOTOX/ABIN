@@ -3,11 +3,11 @@
 subroutine force_clas(fx, fy, fz, x, y, z, energy, chpot)
    use mod_const, only: DP
    use mod_general, only: natom, nwalk, istage, inormalmodes, &
-                          pot, pot_ref
+                          pot, pot_ref, ipimd
    use mod_system, only: conatom
    use mod_nhc, only: inose
    use mod_transform
-   use mod_interfaces, only: force_wrapper
+   use mod_interfaces, only: force_wrapper, eh_force
    implicit none
    real(DP), intent(inout) :: x(:, :), y(:, :), z(:, :)
    real(DP), intent(inout) :: fx(:, :), fy(:, :), fz(:, :)
@@ -53,7 +53,11 @@ subroutine force_clas(fx, fy, fz, x, y, z, energy, chpot)
 
    ! LET'S GET FORCES!
    ! The ab initio interface is still deeper in force_abin()
-   call force_wrapper(transx, transy, transz, fxab, fyab, fzab, eclas, chpot, nwalk)
+   if (ipimd == 6) then
+      call eh_force(transx, transy, transz, fxab, fyab, fzab, eclas, chpot)
+   else
+      call force_wrapper(transx, transy, transz, fxab, fyab, fzab, eclas, chpot, nwalk)
+   end if
 
    ! For reference potential (ring-polymer contraction not yet implemented)
    if (pot_ref /= '_none_' .and. chpot == pot) then
@@ -124,6 +128,29 @@ subroutine force_clas(fx, fy, fz, x, y, z, energy, chpot)
 
 end subroutine force_clas
 
+! returns all state forces and NACs for ehrenfest dynamics
+subroutine eh_force(x, y, z, fx, fy, fz, energy, pot)
+   use mod_const, only: DP
+   use mod_eh, only: en_array, nacx, nacy, nacz, state_fx, state_fy, state_fz, &
+                     old_en, old_nacx, old_nacy, old_nacz, eh_mean_force, eh_phase_nacme, nac_accu1, nac_accu2
+   use mod_eh_backend, only: eh_evaluate_backend
+   implicit none
+   real(DP), intent(in) :: x(:, :), y(:, :), z(:, :)
+   real(DP), intent(out) :: fx(:, :), fy(:, :), fz(:, :)
+   real(DP), intent(out) :: energy
+   character(len=*), intent(in) :: pot
+   ! Save the previous endpoint for electronic propagation and NAC sign alignment.
+   old_en = en_array
+   old_nacx = nacx
+   old_nacy = nacy
+   old_nacz = nacz
+
+   call eh_evaluate_backend(x, y, z, en_array, state_fx, state_fy, state_fz, &
+                            nacx, nacy, nacz, pot, nac_accu1, nac_accu2)
+   call eh_phase_nacme()
+   call eh_mean_force(fx, fy, fz, energy)
+end subroutine eh_force
+
 subroutine force_wrapper(x, y, z, fx, fy, fz, e_pot, chpot, walkmax)
    use mod_const, only: DP
    use mod_general, only: natom, ipimd
@@ -133,7 +160,7 @@ subroutine force_wrapper(x, y, z, fx, fy, fz, e_pot, chpot, walkmax)
    use mod_sbc, only: force_sbc, isbc
    use mod_plumed, only: iplumed, force_plumed
    use mod_potentials, only: force_harmonic_rotor, force_harmonic_oscillator, force_morse, force_doublewell
-   use mod_potentials_sh, only: force_nai
+   use mod_potentials_sh, only: force_nai, force_tully
    use mod_splined_grid, only: force_splined_grid
    use mod_cp2k, only: force_cp2k
    use mod_shell_interface, only: force_abin
@@ -178,6 +205,8 @@ subroutine force_wrapper(x, y, z, fx, fy, fz, e_pot, chpot, walkmax)
       call force_tcpb(x, y, z, fx, fy, fz, eclas, walkmax)
    case ("_nai_")
       call force_nai(x, y, z, fx, fy, fz, eclas)
+   case ("_tully_")
+      call force_tully(x(1, 1), fx, fy, fz, eclas)
    case ("_tera_")
       if (ipimd == 2 .or. ipimd == 5) then
          call force_terash(x, y, z, fx, fy, fz, eclas)

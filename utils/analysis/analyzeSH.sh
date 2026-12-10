@@ -1,179 +1,179 @@
 #!/bin/bash
 
-# A simle script for analysis of SH trajectories. 
-# It Assumes that the trajectories are in folders $folder/TRAJ.$i
-# It works even for trajectories that are still running by using fetchabin.sh.
-# You should have the following scripts in your path: fetchabin.sh, checkenergy.awk, prum.awk
-# It produces 3 files in folder $folder :
-# energycons.dat - contains information about energy conservation in each trajectory
-#                - 2nd column contains info about maximum energy difference in two consecutive timesteps
-#                - 3rd column contains maximum energy drift of the trajectory
-#                - 4th column contains final energy drift of the trajectory
-# populations.dat - contains electronic populations based on actual state occupation from all trajectories.
-# elpop.dat - contains electronic populations based on WF coefficients from file pop.dat
-#           - It should be similar to populations.dat. If that's not the case, the SH algorithm does not work properly.
+# Analyze ABIN surface-hopping or Ehrenfest trajectories in $folder/TRAJ.$i.
+# If fetchabin.sh is on PATH, use it to update running jobs with a job.log.
+# Output in $folder/ANALYSIS:
+# energycons.dat - maximum energy jump and signed final energy drift (eV).
+# populations.dat - SH active-state fractions or Ehrenfest mean electronic populations.
+# elpop.dat - mean electronic populations and their standard deviations.
+# alive.dat - number of trajectories contributing at each saved time.
+# simulation_times.dat - final recorded time per trajectory in atomic units.
+
+set -euo pipefail
+export LC_ALL=C
 
 #######SETUP#############
 folder=TERAFOMO-128-SA3
 isample=1
 nsample=100
 nstate=3
-dt=5.0
-nstep=850
-SKIPFOLDERS=(  )     # these trajectories will be excluded from analysis
+SKIPFOLDERS=( )  # Trajectory indices to exclude
 ##########END OF SETUP##########
 outfolder=$folder/ANALYSIS
+fs_per_au=0.02418884326505 # AUTOFS in src/constants.F90
 
-currfolder=$PWD
-
-echo "Number of steps: $nstep "
-echo "Time step: $dt" 
-echo "Number of states: $nstate"
-
-shopt -s expand_aliases
-alias grp="grep -s -v -e \"#\" " # used for filtering out the "#" characters
-
-if [[ ! -d $folder ]];then
-   echo "Folder $folder does not exist. Exiting..."
+if [[ ! -d $folder ]]; then
+   echo "Folder $folder does not exist." >&2
+   exit 1
+fi
+if [[ ! $nstate =~ ^[1-9][0-9]*$ ]]; then
+   echo "Set nstate to the number of electronic states in pop.dat." >&2
    exit 1
 fi
 
-if [[ ! -d $outfolder ]];then
-   mkdir $outfolder
-fi
+mkdir -p "$outfolder"
+: > "$outfolder/pom.dat"
+: > "$outfolder/pom2.dat"
+: > "$outfolder/simulation_times.dat"
+mean_populations=0
 
-if [[ -z $nstate ]] || [[ -z $dt ]] || [[ -z $nstep ]];then
-   echo "Variable nstate, nstep or dt is not defined. Exiting."
-   exit 1
-fi
-
-cd $outfolder
-rm -f alive.dat simulation_times.dat energycons.dat populations.dat elpop.dat pom.dat pom2.dat
-cd $currfolder
-
-i=$isample
-
-while [[ $i -le $nsample ]];do
-
-   # skip trajectories specified by the user
-   for j in ${SKIPFOLDERS[@]};do
-      if [[ $j -eq $i ]];then
-         echo "Omitting directory R$i"
-         let i++
-         continue
+for ((i=isample; i<=nsample; i++)); do
+   for excluded in "${SKIPFOLDERS[@]}"; do
+      if [[ $excluded -eq $i ]]; then
+         echo "Omitting trajectory $i"
+         continue 2
       fi
    done
 
-   echo -n "$i "
-   DEST=$folder/TRAJ.$i/
-
-   # Try to update with fetchabin.sh if the job is still running
-   if [[ -d $DEST ]];then
-      cd $DEST
-      grep -q -s "Job finished" output
-      if [[ -e job.log && $? -ne 0 && ! -e ERROR ]];then
-         fetchabin.sh  > /dev/null 
-      fi
-      cd $currfolder
-   else
-      echo "Folder $DEST does not exist! Ignoring..."
+   dest=$folder/TRAJ.$i
+   if [[ -f $dest/job.log && ! -e $dest/ERROR ]] &&
+      ! grep -qs "Job finished" "$dest/output" "$dest/abin.out" &&
+      command -v fetchabin.sh > /dev/null; then
+      (cd "$dest" && fetchabin.sh > /dev/null) || echo "Could not update $dest" >&2
    fi
 
-   # Check for the existence of pop.dat
-   grp -q $DEST/pop.dat 
-   if [[ $? -ne "0" ]];then
-           echo "Problem reading pop.dat for TRAJ.$i. Skipping..."
-   	let i++
-           continue
+   if [[ ! -s $dest/pop.dat ]]; then
+      echo "No population data for $dest. Skipping." >&2
+      continue
    fi
-   
-   ###CHECKING ENERGY CONSERVATION
-   grp $DEST/energies.dat | checkenergy.awk -v itrj=$i >> $outfolder/pom2.dat
-   
-   # Get populations from pop.dat
-   grp -e "deltaE" $DEST/pop.dat | \
-   awk -v nst=$nstate '{printf"%i %i ",NR,$2;for(i=3;i<=nst+2;i++){printf"%f ",$i};printf"\n"}' >> $outfolder/pom.dat
 
-#  Checking total simulation time in fs
-   grp $DEST/energies.dat | tail -n 1 | awk  -v "i=$i" '{print i, $1}' >> $outfolder/simulation_times.dat
+   # Fortran omits the exponent letter when the exponent needs three digits.
+   if ! rows=$(awk -v nstate="$nstate" -v fs_per_au="$fs_per_au" '
+      BEGIN { number = "^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([Ee][+-]?[0-9]+)?$" }
+      /^[[:space:]]*#.*Sum-of-Populations/ { has_sum = 1 }
+      /^[[:space:]]*#/ || /deltaE/ || NF == 0 { next }
+      NF < nstate + 2 || (has_sum && NF != nstate + 3) { exit 1 }
+      $1 !~ number || $2 !~ /^[0-9]+$/ || $2 < 1 || $2 > nstate { exit 1 }
+      {
+         $1 = sprintf("%.12g", $1 / fs_per_au)
+         for (j = 3; j <= nstate + 2; j++) {
+            sub(/[Dd]/, "E", $j)
+            if ($j !~ /[Ee]/ && $j ~ /[0-9][+-][0-9]+$/) sub(/[+-][0-9]+$/, "E&", $j)
+            if ($j !~ number) exit 1
+         }
+         print
+      }
+   ' "$dest/pop.dat"); then
+      echo "Invalid population data in $dest/pop.dat. Check nstate=$nstate." >&2
+      exit 1
+   fi
+   if [[ -z $rows ]]; then
+      echo "No population rows for $dest. Skipping." >&2
+      continue
+   fi
 
-   let i++
+   if grep -qs 'MostPopulatedState' "$dest/pop.dat"; then
+      mean_populations=1
+   fi
+   printf '%s\n' "$rows" >> "$outfolder/pom.dat"
+
+   if [[ -s $dest/energies.dat ]]; then
+      awk -v traj="$i" -v times="$outfolder/simulation_times.dat" -v fs_per_au="$fs_per_au" '
+         function abs(x) { return x < 0 ? -x : x }
+         /^[[:space:]]*#/ || NF < 4 { next }
+         {
+            if (count++ == 0) first = $4
+            else if (abs(previous - $4) > max_jump) max_jump = abs(previous - $4)
+            previous = $4
+            time = $1
+         }
+         END {
+            if (count > 0) {
+               print traj, 27.2114 * max_jump, 27.2114 * (first - previous)
+               printf "%d %.12g\n", traj, time / fs_per_au >> times
+            }
+         }
+      ' "$dest/energies.dat" >> "$outfolder/pom2.dat"
+   fi
 done
-echo  " "
 
+if [[ ! -s $outfolder/pom.dat ]]; then
+   echo "No population data found in $folder." >&2
+   exit 1
+fi
 
-# Analyzing energy conservation, getting averages
-echo "# Traj.no. Max_energy_jump Max_energy_drift FinalDrift" > $outfolder/energycons.dat
-cat $outfolder/pom2.dat >> $outfolder/energycons.dat
-prum.awk -v column=2 $outfolder/pom2.dat >> $outfolder/energycons.dat
-prum.awk -v column=3 $outfolder/pom2.dat >> $outfolder/energycons.dat
-
-
-# ANALYZING POPULATIONS FROM ALL TRAJECTORIES
-# Estimate standard error for populations based on binomial distributions
-# See https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval
-# and http://stats.stackexchange.com/questions/111355/confidence-interval-and-sample-size-multinomial-probabilities
-# http://sites.stat.psu.edu/~sesa/stat504/Lecture/lec3_4up.pdf
-
-echo $nstep 
-awk -v dt="$dt" -v nstate="$nstate" -v ngeom="$nstep" -v file="$outfolder/elpop.dat" -v file2="$outfolder/alive.dat" 'BEGIN{
-for(i=1;i<nstate;i++) {
-   for(j=1;j<=ngeom;j++) {
-      pop[i,j]=0.0
-      elpop[i,j]=0.0
-      elpop2[i,j]=0.0
+printf '%s\n' '# Traj.no. Max_energy_jump[eV] FinalDrift[eV]' > "$outfolder/energycons.dat"
+cat "$outfolder/pom2.dat" >> "$outfolder/energycons.dat"
+awk '
+   { for (i = 2; i <= 3; i++) { sum[i] += $i; sum2[i] += $i * $i } }
+   END {
+      if (NR == 0) exit
+      print "# Column   Average    Std. deviation"
+      for (i = 2; i <= 3; i++) {
+         mean = sum[i] / NR
+         var = sum2[i] / NR - mean^2
+         print "#", i, mean, sqrt(var > 0 ? var : 0)
+      }
    }
-}
-}
+' "$outfolder/pom2.dat" >> "$outfolder/energycons.dat"
 
-{
-   #Populations based on state occupation
-   pop[$2,$1]++
-   #populations based on el. coefficients
-   for (i=3;i<=nstate+2;i++) {
-      elpop[i-2,$1]+=$i
-      elpop2[i-2,$1]+=$i*$i
+# Group trajectories by saved time so short runs and nwrite > 1 need no padding.
+# For Ehrenfest, column 2 is the most populated state. Average the electronic
+# populations. The last population column reports the approximate 95% margin.
+sort -k1,1g "$outfolder/pom.dat" |
+   awk -v nstate="$nstate" -v use_mean="$mean_populations" \
+       -v electronic="$outfolder/elpop.dat" -v alive="$outfolder/alive.dat" '
+   {
+      if (NR == 1 || $1 + 0 != last_time) {
+         times[++frame] = $1
+         last_time = $1 + 0
+      }
+      count[frame]++
+      occupied[$2,frame]++
+      for (i = 1; i <= nstate; i++) {
+         p = $(i + 2)
+         sum[i,frame] += p
+         sum2[i,frame] += p * p
+      }
    }
-}
-
-END{
-print "# Time [fs] No._Trajs  Populations based on state occupations"
-print "# Time [fs] Populations based on electronic coefficients" >> file
-print "# Time [fs]  Number of living trajectories" >> file2
-
-# NORMALIZATION
-for(i=1;i<=ngeom;i++) {
-   anorm[i]=0.0
-
-   for (j=1;j<=nstate;j++)  anorm[i]+=pop[j,i]
-
-   if (anorm[i]<0.5) break
-
-   for (j=1;j<=nstate;j++) {
-      pop[j,i]/=anorm[i]
-      elpop[j,i]/=anorm[i]
+   END {
+      if (use_mean) print "# Time [a.u.] Mean electronic population   95% margin"
+      else print "# Time [a.u.] Active-state fraction   95% margin"
+      print "# Time [a.u.] Mean electronic population   Standard deviation" > electronic
+      print "# Time [a.u.] Number of trajectories" > alive
+      for (j = 1; j <= frame; j++) print times[j], count[j] >> alive
+      for (i = 1; i <= nstate; i++) {
+         for (j = 1; j <= frame; j++) {
+            mean = sum[i,j] / count[j]
+            var = sum2[i,j] / count[j] - mean^2
+            if (var < 0) var = 0
+            printf "%s %.10g %.10g\n", times[j], mean, sqrt(var) >> electronic
+            if (use_mean) {
+               printf "%s %.10g %.10g\n", times[j], mean, 1.96 * sqrt(var / count[j])
+            } else {
+               fraction = occupied[i,j] / count[j]
+               printf "%s %.10g %.10g\n", times[j], fraction, 1.96 * sqrt(fraction * (1 - fraction) / count[j])
+            }
+         }
+         printf "\n\n"
+         printf "\n\n" >> electronic
+      }
    }
-   print i*dt*0.02419, anorm[i] >> file2
-}
+' > "$outfolder/populations.dat"
 
-# PRINTING
-for (j=1;j<=nstate;j++) {
-   for(i=1;i<=ngeom;i++) {
-
-      print i*dt*0.02419,pop[j,i],sqrt(pop[j,i]*(1-pop[j,i])/anorm[i])*1.96
-
-      # printing electronic populations to a different file
-      # we are assuming anorm is the same, i.e. sum of populations is near 1 all the time
-      print i*dt*0.02419,elpop[j,i],sqrt( elpop2[j,i]/anorm[i]-(elpop[j,i])^2) >> file
-   }
-   print ""
-   print ""
-   print "" >> file
-   print "" >> file
-}
-}' $outfolder/pom.dat > $outfolder/populations.dat
-
-cd $outfolder
+end_time=$(awk 'END { print ($1 > 0) ? $1 : 1 }' "$outfolder/alive.dat")
+echo "Analyzed populations in $outfolder."
+cd "$outfolder"
 # Make a plot, using also Standard errors
 cat > gnuplot.in << EOF
 set term png enhanced size 800,600
@@ -182,7 +182,6 @@ set multiplot
 set size 1.0, 1.0 
 set origin 0.0, 0.0
 set tics nomirror
-totaltime=$nstep*$dt*0.02419
 
 linewidth=3
 linewidth2=1
@@ -210,9 +209,9 @@ posy=0.9
 dy=0.05
 
 set yrange [0:1]
-set xrange [0:totaltime]
+set xrange [0:$end_time]
 set ylabel font ",16" "Populations [ - ]" offset 2
-set xlabel font ",16" "Time [ fs ]" offset 2
+set xlabel font ",16" "Time [a.u.]" offset 2
 EOF
 for((i=0;i<nstate;i++));do
    let ls=i+1
@@ -225,7 +224,8 @@ plot "populations.dat" index $i @PLT_POP ls $ls t "S_$i"
 EOF
 done
 
-gnuplot  gnuplot.in 
-
-
-cd $currfolder
+if command -v gnuplot > /dev/null; then
+   gnuplot gnuplot.in
+else
+   echo "gnuplot is unavailable. Plot data and gnuplot.in were written to $outfolder."
+fi
